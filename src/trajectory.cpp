@@ -9,8 +9,10 @@
 #include <Geode/modify/HardStreak.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <optional>
 #include <unordered_set>
 #include <vector>
 
@@ -22,12 +24,25 @@ using Clock = std::chrono::steady_clock;
 constexpr float stepSeconds = 1.f / 240.f;
 constexpr float playerDelta = stepSeconds * 60.f;
 constexpr int previewSteps = 240;
+constexpr auto previewInterval = std::chrono::duration<double>(1. / 30.);
+
+struct PreviewFrame {
+    unsigned progress;
+    double time;
+    float zoom;
+    PlayerObject* secondPlayer;
+    std::array<CCPoint, 2> positions;
+    std::array<bool, 2> holds;
+
+    bool operator==(const PreviewFrame&) const = default;
+};
 
 struct Preview {
     Ref<CCDrawNode> drawing;
     Ref<PlayerObject> player;
     Ref<PlayerCheckpoint> checkpoint;
     Clock::time_point lastUpdate;
+    std::optional<PreviewFrame> lastFrame;
     std::vector<GameObject*> solids;
     std::vector<GameObject*> hazards;
     std::vector<GameObject*> candidates;
@@ -224,7 +239,7 @@ void drawBranch(Simulation& run, CollisionState const& state, PlayerObject& sour
 
 } // namespace
 
-void trajectory::update(PlayLayer* play, bool enabled) {
+void trajectory::update(PlayLayer* play, bool enabled, bool singleStep) {
     if (!enabled || !play->m_started || !play->m_objectLayer || play->m_isPaused
         || play->m_hasCompletedLevel || play->m_isPlatformer || !play->m_player1 || play->m_player1->m_isDead) {
         clear();
@@ -232,11 +247,22 @@ void trajectory::update(PlayLayer* play, bool enabled) {
     }
 
     const auto now = Clock::now();
-    if (now - preview.lastUpdate < std::chrono::milliseconds(25)) return;
-    preview.lastUpdate = now;
+    if (!singleStep && now - preview.lastUpdate < previewInterval) return;
+    auto* second = play->m_gameState.m_isDualMode ? play->m_player2 : nullptr;
+    const auto holdingJump = [](PlayerObject* player) {
+        if (!player) return false;
+        const auto button = player->m_holdingButtons.find(static_cast<int>(PlayerButton::Jump));
+        return button != player->m_holdingButtons.end() && button->second;
+    };
+    const auto zoom = std::max(play->m_gameState.m_cameraZoom, 0.1f);
+    const PreviewFrame frame{play->m_gameState.m_currentProgress, play->m_gameState.m_levelTime, zoom, second,
+        {play->m_player1->getPosition(), second ? second->getPosition() : CCPoint{}},
+        {holdingJump(play->m_player1), holdingJump(second)}};
+    if (!singleStep && preview.lastFrame == frame) return;
     if (!preview.drawing) {
         preview.drawing = CCDrawNode::create();
         if (!preview.drawing) return;
+        preview.drawing->setID("trajectory"_spr);
         play->m_objectLayer->addChild(preview.drawing, 1000);
     }
     preview.drawing->clear();
@@ -252,11 +278,12 @@ void trajectory::update(PlayLayer* play, bool enabled) {
         play->m_objectLayer->addChild(preview.player);
     }
 
-    const auto zoom = std::max(play->m_gameState.m_cameraZoom, 0.1f);
+    preview.lastUpdate = now;
+    preview.lastFrame = frame;
     CollisionState state(play);
     Simulation run{play};
     simulation = &run;
-    PlayerObject* sources[] = {play->m_player1, play->m_gameState.m_isDualMode ? play->m_player2 : nullptr};
+    PlayerObject* sources[] = {play->m_player1, second};
     for (auto* source : sources) {
         if (!source || source->m_isDead) continue;
         source->saveToCheckpoint(preview.checkpoint);
@@ -267,7 +294,9 @@ void trajectory::update(PlayLayer* play, bool enabled) {
 }
 
 void trajectory::clear() {
+    if (!preview.lastFrame) return;
     if (preview.drawing) preview.drawing->clear();
+    preview.lastFrame.reset();
     preview.lastUpdate = {};
 }
 

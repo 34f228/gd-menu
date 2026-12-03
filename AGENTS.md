@@ -1,7 +1,7 @@
 # GD Menu — Geode mod for Geometry Dash
 
 In-game cheat menu for Geometry Dash 2.2091 on Windows, built with Geode SDK
-`6.0.0-alpha.1`. UI is Dear ImGui (via `imgui-cocos`).
+`6.0.0`. UI is Dear ImGui (via `imgui-cocos`).
 
 ## Layout
 
@@ -16,34 +16,33 @@ Outside the repo:
 
 | Path | What |
 | --- | --- |
-| `%USERPROFILE%\gd-menu\sdk` | Geode SDK checkout (`GEODE_SDK`) |
-| `%USERPROFILE%\gd-menu\tools\cli\geode.exe` | Geode CLI 4.0.0 |
+| `%USERPROFILE%\gd-menu\sdk-6.0.0` | Geode SDK checkout (`GEODE_SDK`) |
+| `%USERPROFILE%\gd-menu\tools\cli\geode.exe` | Geode CLI 4.0.1 |
 | `<Steam library>\steamapps\common\Geometry Dash` | game install |
 
 ## Build
 
-Requires `GEODE_SDK` and a `PATH` with the Geode CLI, CMake and Ninja (all ship
-with VS 2022 except the CLI):
-
-Run from the repository root in a PowerShell session with CMake and the Geode
-CLI on `PATH`. Adjust `GEODE_SDK` to your SDK checkout.
+Use an x64 Developer PowerShell for VS 2026 with CMake, Ninja and Geode CLI
+4.0.1 or later on `PATH`. MSVC 19.51 builds the stable SDK headers. Run from
+the mod repository root.
 
 ```powershell
-$env:GEODE_SDK = Join-Path $env:USERPROFILE 'gd-menu/sdk'
-geode build
+$env:GEODE_SDK = Join-Path $env:USERPROFILE 'gd-menu/sdk-6.0.0'
+$env:GEODE_BINDINGS_REPO_PATH = Join-Path $env:USERPROFILE 'gd-menu/bindings-6.0.0'
+cmake -S . -B ../build-6.0.0-vs18 -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build ../build-6.0.0-vs18 --parallel 6
 ```
 
-`geode build` copies the packaged `34f.gdmenu.geode` into
-`<game>\geode\mods`, so no manual install step.
+The build installs `34f.gdmenu.geode` into the active game's `geode/mods` folder.
 
 First configure is slow: it clones the bindings repo and, through CPM, imgui and
 `imgui-cocos`.
 
 ## Gotchas learned the hard way
 
-- `mod.json` → `"geode": "6.0.0-alpha.1"` — **no leading `v`**. With `v` the
+- `mod.json` → `"geode": "6.0.0"` — **no leading `v`**. With `v` the
   build fails: "Mod 34f.gdmenu is made for Geode version ... but you have
-  6.0.0-alpha.1 SDK installed".
+  6.0.0 SDK installed".
 - Do **not** call `include(CPM)` in `CMakeLists.txt`. Geode brings CPM in via
   `add_subdirectory($ENV{GEODE_SDK})`; just call `CPMAddPackage` afterwards.
 - `imgui-cocos` is pulled as
@@ -62,13 +61,17 @@ First configure is slow: it clones the bindings repo and, through CPM, imgui and
 
 ## Feature notes
 
-- `NoClip` / `NoClip Accuracy` both suppress death by skipping
-  `PlayLayer::destroyPlayer`. Collision code is never touched.
+- `NoClip` / `NoClip Accuracy` suppress lethal calls to `PlayLayer::destroyPlayer`.
+  The game's own collision marker still reaches the original handler, which keeps
+  the native slope exit boost.
 - The phantom death at level start was `GJBaseGameLayer::m_anticheatSpike`: the
   game moves an anti-cheat spike under the icon at start/respawn. Filter it by
   pointer.
-- Accuracy counts only when `m_started && !m_isPaused`, deduplicated per
-  `GameObject*` per attempt, and only for real hazard collisions.
+- `Noclip Deaths` and `Noclip Accuracy` record lethal calls during gameplay.
+  Named objects count once per attempt and objectless hits count once per
+  continuous contact for each player.
+- `Safe Mode` and `Auto Safe Mode` block updates to Best Runs as well as
+  native progress. Protection stays active until the next attempt begins.
 - Speedhack scales `dt` in `GJBaseGameLayer::update`. Doing it via
   `applyTimeWarp` broke the feature and was reverted.
 - Opening the menu in a level pauses it with
@@ -87,15 +90,9 @@ First configure is slow: it clones the bindings repo and, through CPM, imgui and
   `show_fps`, `hide_player`, `practice_music`, `no_particles`, `flash_color`,
   `menu_key`, `bot_record`, `bot_play`.
 
-## Known issue
-
-With noclip on, ships (and probably ball / UFO / spider) do not ride slopes:
-skipping the death also skips the collision response that launches the player
-off the slope. Not fixed.
-
 ## Verifying a change
 
-1. `geode build` — must print `Successfully packaged` and `Installed`.
+1. The build must print `Successfully packaged` and `Installed`.
 2. Launch the game, open the menu with the hotkey (default `Tab`, stored in
    `menu_key`).
 3. Logs: `<game>\geode\logs\Geode <date>.log`; crashes:
